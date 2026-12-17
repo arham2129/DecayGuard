@@ -39,6 +39,10 @@ export class DecayEngine {
     let staleCount = 0;
     let deprecatedCount = 0;
 
+    // Match package names independently of extras, case and separator spelling.
+    const packageKey = (spec: string) =>
+      (spec.trim().match(/^[A-Za-z0-9_.-]+/)?.[0] ?? '').toLowerCase().replace(/[-_.]+/g, '-');
+    const directNames = new Map(requirements.map(req => [packageKey(req.name), req.name] as const));
     // Process direct dependencies
     for (const req of requirements) {
       const metadata = await PyPIClient.fetchPackageMetadata(req.name);
@@ -60,8 +64,15 @@ export class DecayEngine {
       if (metadata.requiresDist && metadata.requiresDist.length > 0) {
         const topTransitives = metadata.requiresDist.slice(0, 2);
         for (const dist of topTransitives) {
-          const transName = dist.split(/[;=><~!\s]/)[0].trim().toLowerCase().replace(/_/g, '-');
-          if (transName && !nodes.some(n => n.id === transName)) {
+          const transName = packageKey(dist);
+          const directId = directNames.get(transName);
+          if (directId && directId !== node.id) {
+            const id = `${node.id}->${directId}`;
+            if (!edges.some(edge => edge.id === id)) {
+              edges.push({ id, source: node.id, target: directId });
+            }
+          }
+          if (transName && !directId && !nodes.some(n => n.id === transName)) {
             const transMeta = await PyPIClient.fetchPackageMetadata(transName);
             const transReq: ManifestRequirement = {
               name: transName,
@@ -98,9 +109,9 @@ export class DecayEngine {
     }
 
     // Graph fragility penalty
-    const directCount = requirements.length || 1;
+    const directCount = requirements.length;
     const transitiveCount = nodes.length - directCount;
-    const graphFragilityPenalty = Math.min(20, Math.round((transitiveCount / directCount) * 2));
+    const graphFragilityPenalty = Math.min(20, Math.round((transitiveCount / Math.max(1, directCount)) * 2));
 
     // Composite Decay Score calculation (0 to 100)
     const totalWeights = requirements.length * 1.0 + Math.max(0, nodes.length - requirements.length) * 0.4;

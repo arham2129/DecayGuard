@@ -46,3 +46,24 @@ test('DecayEngine - Monotonicity: Survival probability decreases across time hor
   assert.ok(h.horizon12m.survivalProbability >= h.horizon24m.survivalProbability, '12m survival >= 24m survival');
   assert.ok(h.horizon24m.survivalProbability >= h.horizon36m.survivalProbability, '24m survival >= 36m survival');
 });
+
+test('direct package totals are independent of requirement order', async (t) => {
+  const { PyPIClient } = await import('../src/core/pypi-client.js');
+  const original = PyPIClient.fetchPackageMetadata.bind(PyPIClient);
+  const fixture = await original('numpy');
+  t.mock.method(PyPIClient, 'fetchPackageMetadata', async (name: string) => ({
+    ...fixture, name, requiresDist: name === 'parent' ? ['Child.Pkg[fast]>=1', 'child_pkg>=1'] : [],
+  }));
+  const reqs: ManifestRequirement[] = ['parent', 'child-pkg'].map(name => ({
+    name, rawConstraint: name + '>=1', operator: '>=', version: '1', isDirect: true,
+  }));
+  const a = await DecayEngine.analyze(reqs, '3.11');
+  const b = await DecayEngine.analyze([...reqs].reverse(), '3.11');
+  assert.equal(a.metrics.totalDependencies, 2);
+  assert.equal(a.metrics.transitiveDependencies, 0);
+  assert.equal(a.decayScore, b.decayScore);
+  assert.ok(a.edges.some(e => e.source === 'parent' && e.target === 'child-pkg'));
+  const empty = await DecayEngine.analyze([], '3.11');
+  assert.equal(empty.metrics.directDependencies, 0);
+  assert.equal(empty.metrics.transitiveDependencies, 0);
+});

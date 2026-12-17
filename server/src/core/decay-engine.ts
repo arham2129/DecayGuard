@@ -39,7 +39,10 @@ export class DecayEngine {
     let staleCount = 0;
     let deprecatedCount = 0;
 
-    const directNames = new Map(requirements.map(req => [req.name.toLowerCase().replace(/_/g, '-'), req.name] as const));
+    // Match package names independently of extras, case and separator spelling.
+    const packageKey = (spec: string) =>
+      (spec.trim().match(/^[A-Za-z0-9_.-]+/)?.[0] ?? '').toLowerCase().replace(/[-_.]+/g, '-');
+    const directNames = new Map(requirements.map(req => [packageKey(req.name), req.name] as const));
     // Process direct dependencies
     for (const req of requirements) {
       const metadata = await PyPIClient.fetchPackageMetadata(req.name);
@@ -61,7 +64,7 @@ export class DecayEngine {
       if (metadata.requiresDist && metadata.requiresDist.length > 0) {
         const topTransitives = metadata.requiresDist.slice(0, 2);
         for (const dist of topTransitives) {
-          const transName = dist.split(/[;=><~!\s]/)[0].trim().toLowerCase().replace(/_/g, '-');
+          const transName = packageKey(dist);
           const directId = directNames.get(transName);
           if (directId && directId !== node.id) {
             const id = `${node.id}->${directId}`;
